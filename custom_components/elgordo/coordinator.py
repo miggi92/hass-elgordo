@@ -35,6 +35,8 @@ SUMMARY_KEYS = tuple(f"numero{index}" for index in range(1, 14))
 DRAW_TIME_ZONE = ZoneInfo("Europe/Madrid")
 DEFAULT_INTERVAL = timedelta(minutes=30)
 DRAW_INTERVAL = timedelta(minutes=2)
+# RTVE caches its page for 15 seconds, the backup API for up to 10 minutes.
+LIVE_INTERVAL = timedelta(seconds=30)
 # Tried in order until one serves the current draw.
 SOURCE_RTVE = "rtve"
 SOURCE_PRIMARY = "live_api"
@@ -70,6 +72,7 @@ class ElGordoCoordinator(DataUpdateCoordinator):
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}.announced"
         )
         self._announced = {}
+        self._tickets_fetched = None
         self._fallback_summary = INITIAL_FALLBACK_SUMMARY.copy()
         super().__init__(
             hass,
@@ -184,6 +187,16 @@ class ElGordoCoordinator(DataUpdateCoordinator):
 
     async def _async_fetch_backup_tickets(self, tickets, summary):
         """Look up all tickets in the complete prize list of the backup API."""
+        now = dt_util.now(DRAW_TIME_ZONE)
+        previous = (self._current_data(summary["draw_year"]) or {}).get("tickets", {})
+        # A few seconds of tolerance keep the list on every regular draw poll.
+        if (
+            self._tickets_fetched
+            and now - self._tickets_fetched < DRAW_INTERVAL - timedelta(seconds=10)
+            and all(ticket in previous for ticket in tickets)
+        ):
+            return dict(previous)
+        self._tickets_fetched = now
         try:
             prizes = await self.hass.async_add_executor_job(
                 self._fetch_data, f"{BACKUP_API_URL}/LoteriaNavidad.json"
@@ -210,8 +223,7 @@ class ElGordoCoordinator(DataUpdateCoordinator):
             }
         except (requests.RequestException, TypeError, ValueError) as err:
             _LOGGER.warning("Could not update the ticket results: %s", err)
-            previous = self._current_data(summary["draw_year"]) or {}
-            return dict(previous.get("tickets", {}))
+            return dict(previous)
 
     def _current_data(self, draw_year):
         """Return the last coordinator data if it belongs to the given draw."""
@@ -285,6 +297,14 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                     bool(current_summary[key]) for key in SUMMARY_KEYS
                 ):
                     current_summary = previous
+
+                # Poll RTVE faster until all main prizes are known.
+                if (
+                    current_summary["data_source"] == SOURCE_RTVE
+                    and self.update_interval == DRAW_INTERVAL
+                    and not self._has_current_summary(current_summary)
+                ):
+                    self.update_interval = LIVE_INTERVAL
 
                 if self._has_current_summary(current_summary):
                     self._fallback_summary = {

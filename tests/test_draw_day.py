@@ -1,6 +1,6 @@
 """Draw-day behavior against a real Home Assistant instance and a mocked API."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -21,6 +21,7 @@ from custom_components.elgordo.coordinator import (
     DEFAULT_INTERVAL,
     DRAW_INTERVAL,
     DRAW_TIME_ZONE,
+    LIVE_INTERVAL,
     ElGordoCoordinator,
     SUMMARY_KEYS,
 )
@@ -357,3 +358,38 @@ async def test_rtve_is_only_read_on_draw_day(hass, api):
     api["resumen"]["numero1"] = 11111
     entry = await setup(hass)
     assert hass.data[DOMAIN][entry.entry_id].data["summary"]["numero1"] == "11111"
+
+
+async def test_running_draw_is_polled_faster_without_reloading_the_list(hass, api):
+    api["resumen"] = {"error": 1}
+    api["rtve"] = rtve_page(p5=["46081"])
+    api[BACKUP_LIST] = {"year": "2026"}
+    entry = await setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert coordinator.update_interval == LIVE_INTERVAL
+    won = async_capture_events(hass, EVENT_TICKET_WON)
+
+    # Main prizes update at once, the ticket list only after two minutes.
+    api[BACKUP_LIST] = {"year": "2026", "12345": "1000"}
+    api["rtve"] = rtve_page(p5=["46081", "80438"])
+    api["now"] += timedelta(seconds=30)
+    await refresh(hass, entry)
+    assert coordinator.data["summary"]["numero7"] == "80438"
+    assert not won
+    api["now"] += timedelta(seconds=90)
+    await refresh(hass, entry)
+    assert len(won) == 1
+
+    api["rtve"] = ""
+    api["resumen"] = {"numero1": 11111, "numero2": 22222, "numero3": 33333}
+    await refresh(hass, entry)
+    assert coordinator.update_interval == DRAW_INTERVAL
+    api["rtve"] = rtve_page(
+        p1=["1"],
+        p2=["2"],
+        p3=["3"],
+        p4=["4", "5"],
+        p5=[str(number) for number in range(6, 14)],
+    )
+    await refresh(hass, entry)
+    assert coordinator.update_interval == DRAW_INTERVAL
