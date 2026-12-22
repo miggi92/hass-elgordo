@@ -1,5 +1,7 @@
 # hass-elgordo
 
+<img src="custom_components/elgordo/brand/icon%402x.png" alt="Golden lottery ball with a Santa hat" width="160">
+
 [![Static Badge](https://img.shields.io/badge/HACS-Custom-41BDF5?style=for-the-badge&logo=homeassistantcommunitystore&logoColor=white)](https://github.com/hacs/integration)
 ![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/miggi92/hass-elgordo/total?style=for-the-badge)
 ![GitHub Release](https://img.shields.io/github/v/release/miggi92/hass-elgordo?style=for-the-badge)
