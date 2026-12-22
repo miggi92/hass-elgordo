@@ -7,6 +7,7 @@ from custom_components.elgordo.const import (
     INITIAL_FALLBACK_SUMMARY,
     TICKET_TYPE_BILLETE,
     TICKET_TYPE_DECIMO,
+    count_drawn_balls,
     normalize_ticket_number,
     prize_for_ticket_type,
 )
@@ -68,3 +69,34 @@ def test_ticket_number_is_normalized_to_five_digits():
     assert normalize_ticket_number(5490) == "05490"
     assert normalize_ticket_number("05490") == "05490"
     assert normalize_ticket_number(None) is None
+
+
+def test_only_drawn_balls_are_counted():
+    prizes = {"status": "1", "year": "2026"}
+
+    def add(number, prize):
+        key = str(number % 100_000)
+        prizes[key] = str(int(prizes.get(key, 0)) + prize)
+
+    main = {0: 1, 41078: 2, 90693: 3, 83256: 4, 46081: 5}
+    amounts = {1: 4_000_000, 2: 1_250_000, 3: 500_000, 4: 200_000, 5: 60_000}
+    for winner, rank in main.items():
+        for number in range(100_000):
+            if number in main:
+                continue
+            if rank <= 4 and number // 100 == winner // 100:
+                add(number, 1_000)
+            if rank <= 3 and number % 100 == winner % 100:
+                add(number, 1_000)
+            if rank == 1 and number % 10 == winner % 10:
+                add(number, 200)
+        add(winner, amounts[rank])
+        if rank <= 3:
+            for number in (winner - 1, winner + 1):
+                add(number, {1: 20_000, 2: 12_500, 3: 9_600}[rank])
+    assert count_drawn_balls(prizes) == 5
+
+    # One plain number, one with a shared ending and one next to a main prize.
+    for number in (12345, 11178, 41079):
+        add(number, 1_000)
+    assert count_drawn_balls(prizes) == 8

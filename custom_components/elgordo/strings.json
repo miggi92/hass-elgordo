@@ -51,7 +51,10 @@
       },
       "drawn_prizes": { "name": "Drawn main prizes" },
       "last_drawn_prize": { "name": "Last drawn main prize" },
-      "last_update": { "name": "Last update" }
+      "last_update": { "name": "Last update" },
+      "draw_progress": { "name": "Draw progress" },
+      "current_table": { "name": "Current table" },
+      "expected_end": { "name": "Expected end" }
     }
   }
 }

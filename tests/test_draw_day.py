@@ -449,3 +449,33 @@ async def test_draw_is_finished_on_the_next_day(hass, api):
     api["now"] += timedelta(days=1)
     await refresh(hass, entry)
     assert sensor(hass, "draw_status").state == "finished"
+
+
+async def test_progress_table_and_expected_end(hass, api):
+    api["resumen"] = {"error": 1}
+    api["rtve"] = rtve_page(p5=["46081"])
+    api[BACKUP_LIST] = {"year": "2026", "status": "1", "46081": "60000"}
+    entry = await setup(hass, "99999")
+    assert sensor(hass, "draw_progress").attributes["drawn_balls"] == 1
+    assert sensor(hass, "current_table").state == "1"
+    assert sensor(hass, "expected_end").state == "unknown"
+
+    # 602 balls in 100 minutes: all 1,807 take about 300 minutes from 09:20.
+    api[BACKUP_LIST] |= {str(number): "1000" for number in range(601)}
+    await refresh(hass, entry)
+    api["now"] += timedelta(minutes=2)
+    await refresh(hass, entry)
+    assert sensor(hass, "draw_progress").state == "33.3"
+    assert sensor(hass, "current_table").state == "4"
+    end = datetime.fromisoformat(sensor(hass, "expected_end").state)
+    assert end.astimezone(DRAW_TIME_ZONE).strftime("%H:%M") == "14:25"
+
+    # The end counts even if the list lacks a few balls.
+    api[BACKUP_LIST] |= {str(number): "1000" for number in range(1803)}
+    api[BACKUP_LIST]["status"] = "2"
+    api["now"] += timedelta(minutes=2)
+    await refresh(hass, entry)
+    assert sensor(hass, "draw_progress").state == "100.0"
+    assert sensor(hass, "draw_status").state == "finished"
+    assert sensor(hass, "current_table").state == "unknown"
+    assert sensor(hass, "expected_end").state == "unknown"

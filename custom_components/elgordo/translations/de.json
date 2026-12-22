@@ -51,7 +51,10 @@
             },
             "drawn_prizes": { "name": "Gezogene Hauptpreise" },
             "last_drawn_prize": { "name": "Zuletzt gezogener Hauptpreis" },
-            "last_update": { "name": "Letzte Aktualisierung" }
+            "last_update": { "name": "Letzte Aktualisierung" },
+            "draw_progress": { "name": "Fortschritt der Ziehung" },
+            "current_table": { "name": "Aktuelle Tabla" },
+            "expected_end": { "name": "Voraussichtliches Ende" }
         }
     }
 }
