@@ -7,6 +7,33 @@ TICKET_TYPE_DECIMO = "decimo"
 TICKET_TYPE_BILLETE = "billete"
 DEFAULT_TICKET_TYPE = TICKET_TYPE_DECIMO
 
+EVENT_MAIN_PRIZE_DRAWN = f"{DOMAIN}_main_prize_drawn"
+EVENT_TICKET_WON = f"{DOMAIN}_ticket_won"
+
+# API summary key -> (prize rank, prize per billete in euros)
+MAIN_PRIZES = {
+    "numero1": (1, 4_000_000),
+    "numero2": (2, 1_250_000),
+    "numero3": (3, 500_000),
+    "numero4": (4, 200_000),
+    "numero5": (4, 200_000),
+    **{f"numero{index}": (5, 60_000) for index in range(6, 14)},
+}
+
+
+def parse_tickets(value):
+    """Parse "12345:Name, 23456" into a mapping of ticket number to owner."""
+    tickets = {}
+    for item in (value or "").split(","):
+        number, _, owner = item.partition(":")
+        number, owner = number.strip(), owner.strip()
+        if not number:
+            continue
+        owners = tickets.setdefault(number, [])
+        if owner and owner not in owners:
+            owners.append(owner)
+    return {number: " & ".join(owners) for number, owners in tickets.items()}
+
 
 def prize_for_ticket_type(prize, ticket_type):
     """Convert an API prize per billete to the configured ticket type."""

@@ -16,7 +16,7 @@ Keep source code, identifiers, comments, docstrings, documentation, commit messa
 
 - `custom_components/elgordo/__init__.py` sets up and unloads config entries, stores the coordinator in `hass.data[DOMAIN][entry.entry_id]`, forwards the sensor platform, and reloads the entry after option changes.
 - `custom_components/elgordo/config_flow.py` allows one config entry. The `tickets` field is a comma-separated string and can be changed through the options flow.
-- `custom_components/elgordo/coordinator.py` owns API polling. It refreshes every 30 minutes, loads the draw summary once, and requests prize data once per configured ticket.
+- `custom_components/elgordo/coordinator.py` owns API polling. It refreshes every 2 minutes on draw day and every 30 minutes otherwise, fires `elgordo_main_prize_drawn` and `elgordo_ticket_won` events once per result, loads the draw summary once, and requests prize data once per configured ticket.
 - `custom_components/elgordo/sensor.py` creates a ticket prize sensor for every configured ticket and three global sensors for the first, second, and third winning numbers.
 - `custom_components/elgordo/const.py` owns the domain, API base URL, and manufacturer constants.
 - `custom_components/elgordo/translations/` contains localized UI strings.
@@ -27,7 +27,7 @@ Do not add services, storage, yearly rollover, ticket fractions, archival behavi
 ## Data Flow and Contracts
 
 1. The config flow stores `tickets` in `ConfigEntry.data`; the options flow overrides it in `ConfigEntry.options`.
-2. Ticket strings are split on commas and trimmed. Ticket numbers must remain strings so leading zeroes are preserved.
+2. Ticket strings are split on commas and trimmed; an optional owner follows a colon (`12345:Name`). Always parse them with `parse_tickets`. Ticket numbers must remain strings so leading zeroes are preserved.
 3. `ElGordoCoordinator` calls `${BASE_API_URL}?n=resumen` for summary data and `${BASE_API_URL}?n=<ticket>` for each ticket.
 4. The API may prefix its response with non-JSON text. `_fetch_data` finds the first `{` and parses from there.
 5. Coordinator data has this shape:

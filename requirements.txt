@@ -5,3 +5,4 @@ ruff==0.16.1
 requests
 voluptuous
 pytest
+pytest-homeassistant-custom-component
