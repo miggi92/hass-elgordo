@@ -1,5 +1,6 @@
 DOMAIN = "elgordo"
 BASE_API_URL = "https://api.elpais.com/ws/LoteriaNavidadPremiados"
+BACKUP_API_URL = "https://api-loteria.pabloclementeperez.com/output"
 MANUFACTURER = "Loteria de España"
 STORAGE_VERSION = 1
 
