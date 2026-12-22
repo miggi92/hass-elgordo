@@ -28,7 +28,8 @@ Do not add services, storage, yearly rollover, ticket fractions, archival behavi
 
 1. The config flow stores `tickets` in `ConfigEntry.data`; the options flow overrides it in `ConfigEntry.options`.
 2. Ticket strings are split on commas and trimmed; an optional owner follows a colon (`12345:Name`). Always parse them with `parse_tickets`. Ticket numbers must remain strings so leading zeroes are preserved.
-3. `ElGordoCoordinator` calls `${BASE_API_URL}?n=resumen` for summary data and `${BASE_API_URL}?n=<ticket>` for each ticket.
+3. On 22 December, `ElGordoCoordinator` first reads the main prizes from the results box (`#viewLoteria<year>`) of `RTVE_URL`; an unexpected layout must raise so the next source is used. Ticket prizes then come from the backup list.
+   Otherwise it calls `${BASE_API_URL}?n=resumen` for summary data and `${BASE_API_URL}?n=<ticket>` for each ticket.
    If it has no current draw, `${BACKUP_API_URL}/LoteriaNavidadResumen.json` and the complete prize list `LoteriaNavidad.json` (prizes per billete, keys without leading zeroes) are used. Only trust the list if its `year` is the draw year or, without a year, if it contains the drawn main prizes. During the draw, `status` is 1 and undrawn prizes are -1.
 4. The API may prefix its response with non-JSON text. `_fetch_data` finds the first `{` and parses from there.
 5. Coordinator data has this shape:

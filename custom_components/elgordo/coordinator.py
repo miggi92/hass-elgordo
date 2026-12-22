@@ -2,6 +2,7 @@ import asyncio
 from datetime import datetime, timedelta
 import json
 import logging
+import re
 from zoneinfo import ZoneInfo
 
 import requests
@@ -21,6 +22,7 @@ from .const import (
     INITIAL_FALLBACK_SUMMARY,
     INITIAL_FALLBACK_TICKETS,
     MAIN_PRIZES,
+    RTVE_URL,
     STORAGE_VERSION,
     normalize_ticket_number,
     parse_tickets,
@@ -34,9 +36,11 @@ DRAW_TIME_ZONE = ZoneInfo("Europe/Madrid")
 DEFAULT_INTERVAL = timedelta(minutes=30)
 DRAW_INTERVAL = timedelta(minutes=2)
 # Tried in order until one serves the current draw.
+SOURCE_RTVE = "rtve"
 SOURCE_PRIMARY = "live_api"
 SOURCE_BACKUP = "backup_api"
 SUMMARY_SOURCES = (
+    (SOURCE_RTVE, RTVE_URL),
     (SOURCE_PRIMARY, f"{BASE_API_URL}?n=resumen"),
     (SOURCE_BACKUP, f"{BACKUP_API_URL}/LoteriaNavidadResumen.json"),
 )
@@ -86,17 +90,40 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                 "data_source": "stored_results",
             }
 
-    def _fetch_data(self, url):
-        """Fetch data and strip any JavaScript-style prefixes to get pure JSON."""
+    def _fetch_text(self, url):
+        """Fetch the text of a page."""
         response = requests.get(url, timeout=15)
         response.raise_for_status()
-        text = response.text
+        return response.text
+
+    def _fetch_data(self, url):
+        """Fetch data and strip any JavaScript-style prefixes to get pure JSON."""
+        text = self._fetch_text(url)
 
         start_index = text.find("{")
         if start_index == -1:
             raise ValueError("API response does not contain JSON")
 
         return json.loads(text[start_index:])
+
+    @staticmethod
+    def _parse_rtve(html, draw_year):
+        """Read the main prizes from the results box of the RTVE page."""
+        box = re.search(rf'<ol id="viewLoteria{draw_year}">(.*?)</ol>', html, re.DOTALL)
+        if not box:
+            raise ValueError("no results box for the current draw")
+        summary = {"year": draw_year}
+        # The box has one item per rank, with an empty <span> per undrawn prize.
+        for rank in range(1, 6):
+            item = re.search(
+                rf'<li class="p{rank}">(.*?)(?=<li class="p\d">|$)', box[1], re.DOTALL
+            )
+            values = re.findall(r"<span>(.*?)</span>", item[1], re.DOTALL) if item else []
+            keys = [key for key, prize in MAIN_PRIZES.items() if prize[0] == rank]
+            if len(values) != len(keys):
+                raise ValueError("unexpected layout of the results box")
+            summary.update(zip(keys, (value.strip() for value in values)))
+        return summary
 
     @staticmethod
     def _has_current_summary(summary):
@@ -136,7 +163,11 @@ class ElGordoCoordinator(DataUpdateCoordinator):
 
     async def _async_fetch_summary(self, source, url, draw_year):
         """Return the summary of the current draw, or None if there is none yet."""
-        summary = await self.hass.async_add_executor_job(self._fetch_data, url)
+        if source == SOURCE_RTVE:
+            html = await self.hass.async_add_executor_job(self._fetch_text, url)
+            summary = self._parse_rtve(html, draw_year)
+        else:
+            summary = await self.hass.async_add_executor_job(self._fetch_data, url)
         numbers = self._parse_summary(summary)
         # Status 1 means the draw is running, even without a main prize so far.
         started = any(numbers.values()) or (
@@ -219,10 +250,17 @@ class ElGordoCoordinator(DataUpdateCoordinator):
         )
 
         try:
-            async with asyncio.timeout(60):
+            async with asyncio.timeout(90):
                 errors = []
                 current_summary = None
-                for source, url in SUMMARY_SOURCES:
+                # RTVE is a news page, so it is only read on the day of the draw.
+                draw_day = (now.year, now.month, now.day) == (draw_year, 12, 22)
+                sources = [
+                    item
+                    for item in SUMMARY_SOURCES
+                    if draw_day or item[0] != SOURCE_RTVE
+                ]
+                for source, url in sources:
                     try:
                         current_summary = await self._async_fetch_summary(
                             source, url, draw_year
@@ -234,12 +272,19 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                         break
 
                 if not current_summary:
-                    if len(errors) == len(SUMMARY_SOURCES):
+                    if len(errors) == len(sources):
                         raise errors[0]
                     # Never fall back to an older draw once this one is known.
                     return self._current_data(draw_year) or self._fallback_results(
                         tickets
                     )
+
+                # A slower source must not hide prizes that are already known.
+                previous = (self._current_data(draw_year) or {}).get("summary", {})
+                if sum(bool(previous.get(key)) for key in SUMMARY_KEYS) > sum(
+                    bool(current_summary[key]) for key in SUMMARY_KEYS
+                ):
+                    current_summary = previous
 
                 if self._has_current_summary(current_summary):
                     self._fallback_summary = {
@@ -248,7 +293,7 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                     }
                     await self._store.async_save(self._fallback_summary)
 
-                if current_summary["data_source"] == SOURCE_BACKUP:
+                if current_summary["data_source"] != SOURCE_PRIMARY:
                     ticket_results = await self._async_fetch_backup_tickets(
                         tickets, current_summary
                     )
@@ -297,11 +342,18 @@ class ElGordoCoordinator(DataUpdateCoordinator):
         )
         events = []
 
+        # Sources may order prizes of the same rank differently, so remember the
+        # number and its rank. Version 0.0.16 stored API key -> number instead.
+        announced = self._announced["numbers"]
         for key, (rank, prize) in MAIN_PRIZES.items():
             number = results["summary"][key]
-            if number is None or self._announced["numbers"].get(key) == number:
+            if (
+                number is None
+                or announced.get(number) == rank
+                or number in announced.values()
+            ):
                 continue
-            self._announced["numbers"][key] = number
+            announced[number] = rank
             events.append(
                 (
                     EVENT_MAIN_PRIZE_DRAWN,

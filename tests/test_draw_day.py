@@ -47,7 +47,11 @@ def api():
             raise response
         return response
 
+    def fetch_text(_self, _url):
+        return state.get("rtve", "")
+
     with (
+        patch.object(ElGordoCoordinator, "_fetch_text", fetch_text),
         patch.object(ElGordoCoordinator, "_fetch_data", fetch),
         patch(
             "custom_components.elgordo.coordinator.dt_util.now",
@@ -258,3 +262,98 @@ async def test_backup_list_with_another_year_is_ignored(hass, api):
     won = async_capture_events(hass, EVENT_TICKET_WON)
     entry = await setup(hass)
     assert not hass.data[DOMAIN][entry.entry_id].data["tickets"] and not won
+
+
+def rtve_page(year=2026, **drawn):
+    """Return the results box as published by RTVE, with undrawn prizes empty."""
+
+    def span(number):
+        link = f'<a href="https://www.rtve.es/n/1" title="">\n<span>{number}</span></a>'
+        return link if number else "<span></span>"
+
+    items = ""
+    for rank, count in ((1, 1), (2, 1), (3, 1), (4, 2), (5, 8)):
+        numbers = [*drawn.get(f"p{rank}", []), *[""] * count][:count]
+        spans = "".join(f"\n<li>{span(number)}</li>" for number in numbers)
+        spans = span(numbers[0]) if count == 1 else f"<ul>{spans}</ul>"
+        items += f'<li class="p{rank}">\n<strong>PREMIO</strong>\n{spans}\n</li>\n'
+    return f'<h2><span>2026</span></h2><ol id="viewLoteria{year}">\n{items}</ol>'
+
+
+async def test_rtve_reports_main_prizes_before_the_backup_api(hass, api):
+    running = {"status": 1, "year": 2026}
+    api["resumen"] = {"error": 1}
+    api["rtve"] = rtve_page(p5=["46081"])
+    api[BACKUP_SUMMARY] = {**dict.fromkeys(SUMMARY_KEYS, -1), **running}
+    api[BACKUP_LIST] = {"year": "2026", "12345": "1000"}
+    main = async_capture_events(hass, EVENT_MAIN_PRIZE_DRAWN)
+    won = async_capture_events(hass, EVENT_TICKET_WON)
+    entry = await setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert coordinator.data["summary"]["data_source"] == "rtve"
+    assert [(e.data["rank"], e.data["number"]) for e in main] == [(5, "46081")]
+    assert [e.data["prize"] for e in won] == [100]
+
+    api["rtve"] = rtve_page(p1=["05490"], p4=["12345"], p5=["46081", "00007"])
+    await refresh(hass, entry)
+    assert [(e.data["rank"], e.data["number"], e.data["own_ticket"]) for e in main[1:]] == [
+        (1, "05490", False),
+        (4, "12345", True),
+        (5, "00007", False),
+    ]
+
+    # If RTVE fails, a slower backup neither hides nor repeats known prizes.
+    api["rtve"] = "<html>new layout</html>"
+    api[BACKUP_SUMMARY]["numero6"] = 7
+    await refresh(hass, entry)
+    assert coordinator.data["summary"]["numero1"] == "05490"
+
+    # The complete backup result may list the fifth prizes in another order.
+    fifth = [7, 46081, 1, 2, 3, 4, 5, 6]
+    api[BACKUP_SUMMARY].update(
+        {"numero1": 5490, "numero2": 8, "numero3": 9, "numero4": 10, "numero5": 12345}
+        | {f"numero{index}": number for index, number in enumerate(fifth, 6)}
+    )
+    await refresh(hass, entry)
+    assert coordinator.data["summary"]["data_source"] == "backup_api"
+    numbers = [e.data["number"] for e in main]
+    assert len(numbers) == len(set(numbers)) == 13
+
+
+async def test_prizes_announced_by_version_0_0_16_are_not_repeated(
+    hass, api, hass_storage
+):
+    entry = MockConfigEntry(domain=DOMAIN, data={"tickets": "12345"})
+    key = f"{DOMAIN}.{entry.entry_id}.announced"
+    announced = {"draw_year": 2026, "numbers": {"numero6": "46081"}, "tickets": {}}
+    hass_storage[key] = {"version": 1, "key": key, "data": announced}
+    api["rtve"] = rtve_page(p5=["46081", "11111"])
+    main = async_capture_events(hass, EVENT_MAIN_PRIZE_DRAWN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert [e.data["number"] for e in main] == ["11111"]
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        "",
+        rtve_page(2025, p1=["79432"]),
+        rtve_page(p1=["79432"]).replace("<li><span></span></li>", "", 1),
+    ],
+)
+async def test_unusable_rtve_page_falls_back(hass, api, page):
+    api["rtve"] = page
+    api["resumen"]["numero1"] = 11111
+    entry = await setup(hass)
+    summary = hass.data[DOMAIN][entry.entry_id].data["summary"]
+    assert (summary["data_source"], summary["numero1"]) == ("live_api", "11111")
+
+
+async def test_rtve_is_only_read_on_draw_day(hass, api):
+    api["now"] = datetime(2026, 12, 23, 9, 0, tzinfo=DRAW_TIME_ZONE)
+    api["rtve"] = rtve_page(p1=["22222"])
+    api["resumen"]["numero1"] = 11111
+    entry = await setup(hass)
+    assert hass.data[DOMAIN][entry.entry_id].data["summary"]["numero1"] == "11111"

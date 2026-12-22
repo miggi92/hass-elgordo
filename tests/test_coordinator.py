@@ -14,8 +14,8 @@ from custom_components.elgordo.coordinator import ElGordoCoordinator, SUMMARY_KE
 
 
 class FakeHass:
-    async def async_add_executor_job(self, _target, _url):
-        return {"error": 1}
+    async def async_add_executor_job(self, target, _url):
+        return "" if target.__name__ == "_fetch_text" else {"error": 1}
 
 
 def test_verified_ticket_is_available_during_2025_fallback():
