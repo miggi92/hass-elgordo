@@ -16,8 +16,10 @@ fires events you can turn into notifications.
 - Sensors for all 13 main prizes (first to fifth prize), updated during the draw
 - Events for every drawn main prize and every winning ticket
 
-Results come from the El Pais lottery API. Always check a win against the
-official list of Loterias y Apuestas del Estado.
+Results come from the El Pais lottery API. If it has no results for the current
+draw, the integration uses the community-run
+[backup API by pclemente](https://github.com/pclemente/NumerosLoteriaNavidad).
+Always check a win against the official list of Loterias y Apuestas del Estado.
 
 ## Installation
 
@@ -54,7 +56,10 @@ display one tenth of that amount.
 
 On draw day (22 December, 08:00 to 16:00 Spanish time) results are polled every
 two minutes, otherwise every 30 minutes. Main prizes appear as soon as they are
-drawn. During the draw, a ticket prize of `0 EUR` is provisional.
+drawn. The backup API caches results for up to 10 minutes, and its complete prize
+list is downloaded, so your ticket numbers are not sent to it. The `data_source`
+attribute of the main prize sensors shows the source: `live_api`, `backup_api` or
+`stored_results`. During the draw, a ticket prize of `0 EUR` is provisional.
 
 ## Notifications
 
@@ -106,9 +111,8 @@ actions:
 
 ## Result fallback
 
-The integration normally displays the current draw reported by the El Pais
-lottery endpoint. Outside the draw period, the endpoint may respond without any
-results. Every complete draw summary is stored by Home Assistant. In that case,
+The integration normally displays the current draw reported by one of the two
+APIs. Outside the draw period, they may respond without current results. Every complete draw summary is stored by Home Assistant. In that case,
 the main prize sensors continue to display the most recently
 stored draw and expose `data_source: stored_results` and its `draw_year` as state
 attributes. The verified 2025 results are used only until the integration has

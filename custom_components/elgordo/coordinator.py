@@ -1,5 +1,5 @@
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import logging
 from zoneinfo import ZoneInfo
@@ -12,6 +12,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    BACKUP_API_URL,
     BASE_API_URL,
     DEFAULT_TICKET_TYPE,
     DOMAIN,
@@ -32,6 +33,13 @@ SUMMARY_KEYS = tuple(f"numero{index}" for index in range(1, 14))
 DRAW_TIME_ZONE = ZoneInfo("Europe/Madrid")
 DEFAULT_INTERVAL = timedelta(minutes=30)
 DRAW_INTERVAL = timedelta(minutes=2)
+# Tried in order until one serves the current draw.
+SOURCE_PRIMARY = "live_api"
+SOURCE_BACKUP = "backup_api"
+SUMMARY_SOURCES = (
+    (SOURCE_PRIMARY, f"{BASE_API_URL}?n=resumen"),
+    (SOURCE_BACKUP, f"{BACKUP_API_URL}/LoteriaNavidadResumen.json"),
+)
 
 
 def latest_draw_year(now):
@@ -113,11 +121,73 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                 numbers[key] = normalize_ticket_number(text)
         return numbers
 
-    def _is_previous_draw(self, numbers, draw_year):
-        """Return whether the API still serves the stored results of an older draw."""
+    def _is_previous_draw(self, summary, numbers, draw_year):
+        """Return whether an API still serves the results of an older draw."""
+        if "year" in summary:
+            return str(summary["year"]) != str(draw_year)
+        timestamp = summary.get("timestamp")
+        if isinstance(timestamp, (int, float)) and timestamp > 0:
+            draw_day = datetime(draw_year, 12, 22, tzinfo=DRAW_TIME_ZONE)
+            if timestamp < draw_day.timestamp():
+                return True
         return self._fallback_summary.get("draw_year", 0) < draw_year and (
             numbers == self._parse_summary(self._fallback_summary)
         )
+
+    async def _async_fetch_summary(self, source, url, draw_year):
+        """Return the summary of the current draw, or None if there is none yet."""
+        summary = await self.hass.async_add_executor_job(self._fetch_data, url)
+        numbers = self._parse_summary(summary)
+        # Status 1 means the draw is running, even without a main prize so far.
+        started = any(numbers.values()) or (
+            "year" in summary and summary.get("status") == 1
+        )
+        if not started or self._is_previous_draw(summary, numbers, draw_year):
+            return None
+        return {
+            **summary,
+            **numbers,
+            "data_source": source,
+            "draw_year": draw_year,
+        }
+
+    async def _async_fetch_backup_tickets(self, tickets, summary):
+        """Look up all tickets in the complete prize list of the backup API."""
+        try:
+            prizes = await self.hass.async_add_executor_job(
+                self._fetch_data, f"{BACKUP_API_URL}/LoteriaNavidad.json"
+            )
+            # Summary and list are cached separately, so the list may still belong
+            # to an older draw. Without a year, it must contain the main prizes.
+            if "year" in prizes:
+                matches = str(prizes["year"]) == str(summary["draw_year"])
+            else:
+                drawn = [
+                    (summary[key], prize)
+                    for key, (_rank, prize) in MAIN_PRIZES.items()
+                    if summary[key]
+                ]
+                matches = bool(drawn) and all(
+                    int(prizes.get(str(int(number)), 0)) >= prize
+                    for number, prize in drawn
+                )
+            if not matches:
+                raise ValueError("prize list does not match the current draw")
+            return {
+                ticket: {"premio": int(prizes.get(str(int(ticket)), 0))}
+                for ticket in tickets
+            }
+        except (requests.RequestException, TypeError, ValueError) as err:
+            _LOGGER.warning("Could not update the ticket results: %s", err)
+            previous = self._current_data(summary["draw_year"]) or {}
+            return dict(previous.get("tickets", {}))
+
+    def _current_data(self, draw_year):
+        """Return the last coordinator data if it belongs to the given draw."""
+        data = getattr(self, "data", None) or {}
+        if data.get("summary", {}).get("draw_year") == draw_year:
+            return data
+        return None
 
     async def _async_fetch_ticket(self, ticket, draw_year):
         """Fetch one ticket; keep its last known result if the request fails."""
@@ -137,10 +207,8 @@ class ElGordoCoordinator(DataUpdateCoordinator):
             _LOGGER.warning(
                 "Could not update a ticket result: %s", type(err).__name__
             )
-            previous = getattr(self, "data", None) or {}
-            if previous.get("summary", {}).get("draw_year") == draw_year:
-                return previous.get("tickets", {}).get(ticket)
-            return None
+            previous = self._current_data(draw_year) or {}
+            return previous.get("tickets", {}).get(ticket)
 
     async def _async_update_data(self):
         now = dt_util.now(DRAW_TIME_ZONE)
@@ -152,21 +220,27 @@ class ElGordoCoordinator(DataUpdateCoordinator):
 
         try:
             async with asyncio.timeout(60):
-                summary = await self.hass.async_add_executor_job(
-                    self._fetch_data, f"{BASE_API_URL}?n=resumen"
-                )
-                numbers = self._parse_summary(summary)
-                if not any(numbers.values()) or self._is_previous_draw(
-                    numbers, draw_year
-                ):
-                    return self._fallback_results(tickets)
+                errors = []
+                current_summary = None
+                for source, url in SUMMARY_SOURCES:
+                    try:
+                        current_summary = await self._async_fetch_summary(
+                            source, url, draw_year
+                        )
+                    except (requests.RequestException, ValueError) as err:
+                        _LOGGER.debug("Source %s failed: %s", source, err)
+                        errors.append(err)
+                    if current_summary:
+                        break
 
-                current_summary = {
-                    **summary,
-                    **numbers,
-                    "data_source": "live_api",
-                    "draw_year": draw_year,
-                }
+                if not current_summary:
+                    if len(errors) == len(SUMMARY_SOURCES):
+                        raise errors[0]
+                    # Never fall back to an older draw once this one is known.
+                    return self._current_data(draw_year) or self._fallback_results(
+                        tickets
+                    )
+
                 if self._has_current_summary(current_summary):
                     self._fallback_summary = {
                         **current_summary,
@@ -174,20 +248,26 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                     }
                     await self._store.async_save(self._fallback_summary)
 
-                ticket_results = await asyncio.gather(
-                    *(self._async_fetch_ticket(ticket, draw_year) for ticket in tickets)
-                )
+                if current_summary["data_source"] == SOURCE_BACKUP:
+                    ticket_results = await self._async_fetch_backup_tickets(
+                        tickets, current_summary
+                    )
+                else:
+                    fetched = await asyncio.gather(
+                        *(
+                            self._async_fetch_ticket(ticket, draw_year)
+                            for ticket in tickets
+                        )
+                    )
+                    ticket_results = {
+                        ticket: data
+                        for ticket, data in zip(tickets, fetched)
+                        if data is not None
+                    }
         except Exception as err:
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
-        results = {
-            "summary": current_summary,
-            "tickets": {
-                ticket: data
-                for ticket, data in zip(tickets, ticket_results)
-                if data is not None
-            },
-        }
+        results = {"summary": current_summary, "tickets": ticket_results}
         await self._async_fire_events(results, tickets, now)
         return results
 

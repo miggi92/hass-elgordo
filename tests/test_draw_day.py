@@ -39,7 +39,10 @@ def api():
     state = {"now": DRAW_TIME, "resumen": dict.fromkeys(SUMMARY_KEYS, -1)}
 
     def fetch(_self, url):
-        response = state.get(url.split("n=")[1], {"premio": 0, "error": 0})
+        if "?n=" in url:
+            response = state.get(url.split("?n=")[1], {"premio": 0, "error": 0})
+        else:
+            response = state.get(url.rsplit("/", 1)[1], {"error": 1})
         if isinstance(response, Exception):
             raise response
         return response
@@ -173,3 +176,85 @@ async def test_config_flow_over_http(hass, api, hass_client):
     await client.post(f"{url}/{flow_id}", json=values)
     await hass.async_block_till_done()
     assert entry.options["tickets"] == "54321:Oma"
+
+
+BACKUP_SUMMARY = "LoteriaNavidadResumen.json"
+BACKUP_LIST = "LoteriaNavidad.json"
+
+
+@pytest.mark.parametrize("primary", [{"error": 1}, ValueError("down")])
+async def test_backup_api_is_used_when_the_primary_has_no_results(hass, api, primary):
+    api["resumen"] = primary
+    api[BACKUP_SUMMARY] = {
+        **dict.fromkeys(SUMMARY_KEYS, -1),
+        "numero3": 5490,
+        "timestamp": int(DRAW_TIME.timestamp()),
+    }
+    api[BACKUP_LIST] = {"status": "1", "5490": "500000", "7": "1000"}
+    won = async_capture_events(hass, EVENT_TICKET_WON)
+    entry = await setup(hass, "00007:Oma,54321")
+    data = hass.data[DOMAIN][entry.entry_id].data
+    assert data["summary"]["data_source"] == "backup_api"
+    assert data["tickets"] == {"00007": {"premio": 1000}, "54321": {"premio": 0}}
+    assert [(e.data["owner"], e.data["prize"]) for e in won] == [("Oma", 100)]
+
+    # Current results stay when no source answers with this draw anymore.
+    api["resumen"] = api[BACKUP_SUMMARY] = {"error": 1}
+    await refresh(hass, entry)
+    assert hass.data[DOMAIN][entry.entry_id].data == data
+
+
+async def test_backup_list_of_an_older_draw_never_reports_wins(hass, api):
+    api["resumen"] = {"error": 1}
+    api[BACKUP_SUMMARY] = {**dict.fromkeys(SUMMARY_KEYS, -1), "numero1": 11111}
+    api[BACKUP_LIST] = {"status": "4", "79432": "4000000", "12345": "1000"}
+    won = async_capture_events(hass, EVENT_TICKET_WON)
+    entry = await setup(hass)
+    data = hass.data[DOMAIN][entry.entry_id].data
+    assert data["summary"]["numero1"] == "11111"
+    assert not data["tickets"] and not won
+
+
+async def test_backup_summary_with_old_timestamp_is_ignored(hass, api):
+    api["resumen"] = {"error": 1}
+    api[BACKUP_SUMMARY] = {
+        **{key: 20000 + i for i, key in enumerate(SUMMARY_KEYS)},
+        "timestamp": 1766414850,
+    }
+    main = async_capture_events(hass, EVENT_MAIN_PRIZE_DRAWN)
+    entry = await setup(hass)
+    summary = hass.data[DOMAIN][entry.entry_id].data["summary"]
+    assert summary["draw_year"] == 2025 and not main
+
+
+async def test_update_fails_when_all_sources_fail(hass, api):
+    entry = await setup(hass)
+    api["resumen"] = api[BACKUP_SUMMARY] = ValueError("down")
+    await refresh(hass, entry)
+    assert not hass.data[DOMAIN][entry.entry_id].last_update_success
+
+
+async def test_small_wins_are_reported_before_the_first_main_prize(hass, api):
+    running = {"status": 1, "year": 2026}
+    api["resumen"] = {"error": 1}
+    api[BACKUP_SUMMARY] = {**dict.fromkeys(SUMMARY_KEYS, -1), **running}
+    api[BACKUP_LIST] = {"status": "1", "year": "2026", "12345": "1000"}
+    won = async_capture_events(hass, EVENT_TICKET_WON)
+    entry = await setup(hass)
+    data = hass.data[DOMAIN][entry.entry_id].data
+    assert data["summary"]["draw_year"] == 2026
+    assert data["tickets"]["54321"] == {"premio": 0}
+    assert [e.data["owner"] for e in won] == ["Mama"]
+
+
+async def test_backup_list_with_another_year_is_ignored(hass, api):
+    api["resumen"] = {"error": 1}
+    api[BACKUP_SUMMARY] = {
+        **dict.fromkeys(SUMMARY_KEYS, -1),
+        "status": 1,
+        "year": 2026,
+    }
+    api[BACKUP_LIST] = {"status": "4", "year": "2025", "12345": "1000"}
+    won = async_capture_events(hass, EVENT_TICKET_WON)
+    entry = await setup(hass)
+    assert not hass.data[DOMAIN][entry.entry_id].data["tickets"] and not won
