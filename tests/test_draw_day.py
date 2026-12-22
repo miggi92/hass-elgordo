@@ -393,3 +393,59 @@ async def test_running_draw_is_polled_faster_without_reloading_the_list(hass, ap
     )
     await refresh(hass, entry)
     assert coordinator.update_interval == DRAW_INTERVAL
+
+
+def sensor(hass, key):
+    from homeassistant.helpers import entity_registry as er
+
+    entity_id = er.async_get(hass).async_get_entity_id(
+        "sensor", DOMAIN, f"{DOMAIN}_{key}"
+    )
+    return hass.states.get(entity_id)
+
+
+async def test_overview_sensors_follow_the_draw(hass, api):
+    api["now"] = DRAW_TIME.replace(hour=8)
+    api["resumen"] = {"error": 1}
+    api[BACKUP_LIST] = {"year": "2026", "status": "1", "12345": "1000", "54321": "200"}
+    entry = await setup(hass)
+    assert sensor(hass, "draw_status").state == "not_started"
+    assert sensor(hass, "last_drawn_prize").state == "unknown"
+    assert sensor(hass, "total_prize").state == "unavailable"
+
+    api["now"] = DRAW_TIME
+    api["rtve"] = rtve_page(p5=["46081"])
+    await refresh(hass, entry)
+    api["rtve"] = rtve_page(p4=["22222"], p5=["46081"])
+    api["now"] += timedelta(seconds=30)
+    await refresh(hass, entry)
+    assert sensor(hass, "draw_status").state == "running"
+    total = sensor(hass, "total_prize")
+    assert (total.state, total.attributes["winning_tickets"]) == (
+        "120",
+        ["12345", "54321"],
+    )
+    drawn = sensor(hass, "drawn_prizes")
+    assert drawn.state == "2"
+    assert drawn.attributes["open"] == {"1": 1, "2": 1, "3": 1, "4": 1, "5": 7}
+    last = sensor(hass, "last_drawn_prize")
+    assert last.state == "22222"
+    assert (last.attributes["rank"], last.attributes["prize"]) == (4, 20_000)
+    assert sensor(hass, "last_update").state not in ("unknown", "unavailable")
+
+    # The last prize survives a restart, and the backup list ends the draw.
+    api[BACKUP_LIST]["status"] = "2"
+    api["now"] += timedelta(minutes=2)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert sensor(hass, "last_drawn_prize").state == "22222"
+    assert sensor(hass, "draw_status").state == "finished"
+
+
+async def test_draw_is_finished_on_the_next_day(hass, api):
+    api["resumen"]["numero1"] = 11111
+    entry = await setup(hass)
+    assert sensor(hass, "draw_status").state == "running"
+    api["now"] += timedelta(days=1)
+    await refresh(hass, entry)
+    assert sensor(hass, "draw_status").state == "finished"

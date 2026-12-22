@@ -43,7 +43,15 @@
             "fifth_prize_6": { "name": "Fifth prize 6" },
             "fifth_prize_7": { "name": "Fifth prize 7" },
             "fifth_prize_8": { "name": "Fifth prize 8" },
-            "ticket_prize": { "name": "Ticket prize {ticket}" }
+            "ticket_prize": { "name": "Ticket prize {ticket}" },
+            "total_prize": { "name": "Total prize" },
+            "draw_status": {
+              "name": "Draw status",
+              "state": { "not_started": "Not started", "running": "Running", "finished": "Finished" }
+            },
+            "drawn_prizes": { "name": "Drawn main prizes" },
+            "last_drawn_prize": { "name": "Last drawn main prize" },
+            "last_update": { "name": "Last update" }
         }
     }
 }

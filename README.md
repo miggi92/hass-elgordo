@@ -14,6 +14,8 @@ fires events you can turn into notifications.
 
 - One prize sensor per ticket, optionally with the owner's name
 - Sensors for all 13 main prizes (first to fifth prize), updated during the draw
+- Sensors for the total prize, the draw status, the number of drawn main prizes, the
+  main prize reported last and the last successful update
 - Events for every drawn main prize and every winning ticket
 
 On draw day the main prizes come from the
@@ -64,6 +66,11 @@ publishes them. Ticket prizes can take longer: the backup API caches results for
 list is downloaded, so your ticket numbers are not sent to it. The `data_source`
 attribute of the main prize sensors shows the source: `rtve`, `live_api`,
 `backup_api` or `stored_results`. During the draw, a ticket prize of `0 EUR` is provisional.
+
+The draw status is `not_started`, `running` or `finished`. It changes to `finished`
+when the backup API reports the end of the draw, at the latest on the next day. The
+main prize reported last is only known for prizes the integration announced itself
+since version 0.0.19.
 
 ## Notifications
 
