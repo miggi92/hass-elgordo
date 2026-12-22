@@ -6,17 +6,49 @@
 ![GitHub License](https://img.shields.io/github/license/miggi92/hass-elgordo?style=for-the-badge)
 ![GitHub Repo stars](https://img.shields.io/github/stars/miggi92/hass-elgordo?style=for-the-badge)
 
-El Gordo Home Assistant Component
+Home Assistant integration for the Spanish Christmas Lottery "El Gordo". It
+tracks your tickets and those of your family, shows the drawn main prizes and
+fires events you can turn into notifications.
 
-During setup, enter one or more five-digit ticket numbers and select whether
-they are décimos or full billetes. The selected ticket type applies to every
-configured number. The El Pais API reports prizes per billete; décimo sensors
-therefore display one tenth of that amount. Existing configurations default to
-the commonly used décimo.
+- One prize sensor per ticket, optionally with the owner's name
+- Sensors for all 13 main prizes (first to fifth prize), updated during the draw
+- Events for every drawn main prize and every winning ticket
 
-Add an optional name to each number after a colon to track the tickets of your
-family, for example `12345:Mum, 23456:Dad, 34567`. The name is shown in the
-sensor name and in the `owner` attribute.
+Results come from the El Pais lottery API. Always check a win against the
+official list of Loterias y Apuestas del Estado.
+
+## Installation
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=miggi92&repository=hass-elgordo&category=Integration)
+
+### HACS (recommended)
+
+1. Open HACS
+2. add this repository as a custom repository
+3. search for "El Gordo" in the HACS store
+4. install the integration
+5. restart Home Assistant
+
+### Manual
+
+Copy the `custom_components/elgordo` folder to your Home Assistant `custom_components` folder. Then restart Home Assistant.
+
+## Configuration
+
+1. Go to **Settings > Devices & services > Add integration** and search for
+   "El Gordo".
+2. Enter your five-digit ticket numbers separated by commas. Add an optional
+   name after a colon, for example `12345:Mum, 23456:Dad, 34567`.
+3. Select the ticket type. It applies to every configured number:
+   - **Décimo**: one tenth of a ticket (20 EUR), the most common format
+   - **Billete**: a full ticket (200 EUR)
+
+Use **Configure** on the integration to change the tickets later.
+
+The El Pais API is expected to report prizes per billete, so décimo sensors
+display one tenth of that amount.
+
+## Updates
 
 On draw day (22 December, 08:00 to 16:00 Spanish time) results are polled every
 two minutes, otherwise every 30 minutes. Main prizes appear as soon as they are
@@ -75,7 +107,7 @@ actions:
 The integration normally displays the current draw reported by the El Pais
 lottery endpoint. Outside the draw period, the endpoint may respond without any
 results. Every complete draw summary is stored by Home Assistant. In that case,
-the five drawn main prize number sensors continue to display the most recently
+the main prize sensors continue to display the most recently
 stored draw and expose `data_source: stored_results` and its `draw_year` as state
 attributes. The verified 2025 results are used only until the integration has
 stored its first complete API response.
@@ -84,19 +116,3 @@ Ticket prize sensors are generally unavailable while the fallback is active.
 The built-in 2025 fallback includes the verified result for ticket `27133`, so
 that sensor reports `0 EUR`. Other tickets remain unavailable because reporting
 `0 EUR` without checking the complete prize list would be misleading.
-
-## Installation
-
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=miggi92&repository=hass-elgordo&category=Integration)
-
-### HACS (recommended)
-
-1. Open HACS
-2. add this repository as a custom repository
-3. search for "El Gordo" in the HACS store
-4. install the integration
-5. restart Home Assistant
-
-### Manual
-
-Copy the `custom_components/elgordo` folder to your Home Assistant `custom_components` folder. Then restart Home Assistant.
