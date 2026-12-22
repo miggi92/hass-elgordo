@@ -1,9 +1,10 @@
 {
     "config": {
+        "error": { "invalid_tickets": "Bitte fünfstellige Nummern durch Kommas getrennt eingeben, optional als 12345:Name." },
         "step": {
             "user": {
                 "title": "El Gordo konfigurieren",
-                "description": "Gib eine oder mehrere fünfstellige Losnummern durch Kommas getrennt ein. Die Losart gilt für alle eingegebenen Nummern.",
+                "description": "Gib eine oder mehrere fünfstellige Losnummern durch Kommas getrennt ein. Optional mit Namen nach einem Doppelpunkt, zum Beispiel 12345:Mama, 23456:Papa. Die Losart gilt für alle eingegebenen Nummern.",
                 "data": {
                     "tickets": "Losnummern",
                     "ticket_type": "Losart (Décimo oder Billete)"
@@ -15,10 +16,11 @@
         }
     },
     "options": {
+        "error": { "invalid_tickets": "Bitte fünfstellige Nummern durch Kommas getrennt eingeben, optional als 12345:Name." },
         "step": {
             "init": {
                 "title": "Losnummern bearbeiten",
-                "description": "Gib eine oder mehrere fünfstellige Losnummern durch Kommas getrennt ein. Die Losart gilt für alle eingegebenen Nummern.",
+                "description": "Gib eine oder mehrere fünfstellige Losnummern durch Kommas getrennt ein. Optional mit Namen nach einem Doppelpunkt, zum Beispiel 12345:Mama, 23456:Papa. Die Losart gilt für alle eingegebenen Nummern.",
                 "data": {
                     "tickets": "Losnummern",
                     "ticket_type": "Losart (Décimo oder Billete)"

@@ -1,9 +1,10 @@
 {
     "config": {
+        "error": { "invalid_tickets": "Enter five-digit numbers separated by commas, optionally as 12345:Name." },
         "step": {
             "user": {
                 "title": "Configure El Gordo",
-                "description": "Enter one or more five-digit ticket numbers separated by commas. The ticket type applies to every entered number.",
+                "description": "Enter one or more five-digit ticket numbers separated by commas. Add an optional name after a colon, for example 12345:Mum, 23456:Dad. The ticket type applies to every entered number.",
                 "data": {
                     "tickets": "Ticket numbers",
                     "ticket_type": "Ticket type (decimo or billete)"
@@ -15,10 +16,11 @@
         }
     },
     "options": {
+        "error": { "invalid_tickets": "Enter five-digit numbers separated by commas, optionally as 12345:Name." },
         "step": {
             "init": {
                 "title": "Edit ticket numbers",
-                "description": "Enter one or more five-digit ticket numbers separated by commas. The ticket type applies to every entered number.",
+                "description": "Enter one or more five-digit ticket numbers separated by commas. Add an optional name after a colon, for example 12345:Mum, 23456:Dad. The ticket type applies to every entered number.",
                 "data": {
                     "tickets": "Ticket numbers",
                     "ticket_type": "Ticket type (decimo or billete)"

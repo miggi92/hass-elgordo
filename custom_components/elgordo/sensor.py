@@ -13,6 +13,7 @@ from .const import (
     DOMAIN,
     MANUFACTURER,
     normalize_ticket_number,
+    parse_tickets,
     prize_for_ticket_type,
 )
 
@@ -111,15 +112,15 @@ async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]
 
     tickets_str = entry.options.get("tickets", entry.data.get("tickets", ""))
-    tickets = [t.strip() for t in tickets_str.split(",") if t.strip()]
+    tickets = parse_tickets(tickets_str)
     ticket_type = entry.options.get(
         "ticket_type", entry.data.get("ticket_type", DEFAULT_TICKET_TYPE)
     )
 
     entities = []
     # Individual Ticket Sensors
-    for ticket in tickets:
-        entities.append(TicketPrizeSensor(coordinator, ticket, ticket_type))
+    for ticket, owner in tickets.items():
+        entities.append(TicketPrizeSensor(coordinator, ticket, ticket_type, owner))
 
     entities.extend(
         MainPrizeSensor(coordinator, description)
@@ -152,11 +153,14 @@ class TicketPrizeSensor(ElGordoBaseSensor):
     _attr_suggested_display_precision = 0
     _attr_translation_key = "ticket_prize"
 
-    def __init__(self, coordinator, ticket, ticket_type):
+    def __init__(self, coordinator, ticket, ticket_type, owner=""):
         super().__init__(coordinator)
         self.ticket = ticket
         self.ticket_type = ticket_type
-        self._attr_translation_placeholders = {"ticket": ticket}
+        self.owner = owner
+        self._attr_translation_placeholders = {
+            "ticket": f"{ticket} ({owner})" if owner else ticket
+        }
         self._attr_unique_id = f"{DOMAIN}_prize_{ticket}"
 
     @property
@@ -169,6 +173,7 @@ class TicketPrizeSensor(ElGordoBaseSensor):
     def extra_state_attributes(self):
         return {
             "ticket_type": self.ticket_type,
+            "owner": self.owner or None,
         }
 
     @property

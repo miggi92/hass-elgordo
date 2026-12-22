@@ -14,6 +14,62 @@ configured number. The El Pais API reports prizes per billete; décimo sensors
 therefore display one tenth of that amount. Existing configurations default to
 the commonly used décimo.
 
+Add an optional name to each number after a colon to track the tickets of your
+family, for example `12345:Mum, 23456:Dad, 34567`. The name is shown in the
+sensor name and in the `owner` attribute.
+
+On draw day (22 December, 08:00 to 16:00 Spanish time) results are polled every
+two minutes, otherwise every 30 minutes. Main prizes appear as soon as they are
+drawn. During the draw, a ticket prize of `0 EUR` is provisional.
+
+## Notifications
+
+The integration fires these events once per result, also across restarts:
+
+| Event | Fired when | Data |
+| --- | --- | --- |
+| `elgordo_main_prize_drawn` | A first to fifth prize is drawn | `rank`, `number`, `prize`, `ticket_type`, `own_ticket`, `owner`, `draw_year` |
+| `elgordo_ticket_won` | A configured ticket wins, or its prize increases | `ticket`, `owner`, `prize` (total), `ticket_type`, `draw_year` |
+
+`prize` is the amount in euros for one ticket of the configured type.
+
+Example automation. Replace `notify.notify` with your own notify action, for
+example `notify.mobile_app_<device>`:
+
+```yaml
+alias: El Gordo notifications
+mode: queued
+max: 50
+triggers:
+  - trigger: event
+    event_type: elgordo_ticket_won
+    id: won
+  - trigger: event
+    event_type: elgordo_main_prize_drawn
+    id: main
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: won
+        sequence:
+          - action: notify.notify
+            data:
+              title: "🎉 El Gordo: Gewinn!"
+              message: >-
+                {{ trigger.event.data.owner or 'Dein Los' }}
+                ({{ trigger.event.data.ticket }}) gewinnt
+                {{ trigger.event.data.prize }} €
+    default:
+      - action: notify.notify
+        data:
+          title: "🎄 El Gordo: {{ trigger.event.data.rank }}. Preis gezogen"
+          message: >-
+            {{ trigger.event.data.number }}
+            ({{ trigger.event.data.prize }} €)
+            {{ '– das ist euer Los!' if trigger.event.data.own_ticket else '' }}
+```
+
 ## Result fallback
 
 The integration normally displays the current draw reported by the El Pais
