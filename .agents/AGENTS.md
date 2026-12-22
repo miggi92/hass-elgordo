@@ -41,7 +41,8 @@ Do not add services, storage, yearly rollover, ticket fractions, archival behavi
    }
    ```
 
-6. Ticket sensors expose the API's `premio` value in euros. Main prize sensors expose `numero1`, `numero2`, and `numero3`.
+6. `draw_status` and `last_drawn_prize` are coordinator properties; the last drawn prize is persisted with the announced results.
+   Ticket sensors expose the API's `premio` value in euros. Main prize sensors expose `numero1`, `numero2`, and `numero3`.
 7. Updating options reloads the config entry so that sensors are recreated for the new ticket list.
 
 Treat the coordinator data shape, config key names, unique IDs, and domain as compatibility contracts. If one changes, update all producers, consumers, migrations or compatibility handling, and tests together.

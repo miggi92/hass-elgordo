@@ -43,7 +43,15 @@
             "fifth_prize_6": { "name": "Fünfter Preis 6" },
             "fifth_prize_7": { "name": "Fünfter Preis 7" },
             "fifth_prize_8": { "name": "Fünfter Preis 8" },
-            "ticket_prize": { "name": "Gewinn für Los {ticket}" }
+            "ticket_prize": { "name": "Gewinn für Los {ticket}" },
+            "total_prize": { "name": "Gesamtgewinn" },
+            "draw_status": {
+              "name": "Status der Ziehung",
+              "state": { "not_started": "Nicht gestartet", "running": "Läuft", "finished": "Beendet" }
+            },
+            "drawn_prizes": { "name": "Gezogene Hauptpreise" },
+            "last_drawn_prize": { "name": "Zuletzt gezogener Hauptpreis" },
+            "last_update": { "name": "Letzte Aktualisierung" }
         }
     }
 }

@@ -9,7 +9,10 @@ import requests
 
 from homeassistant.core import CoreState
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import (
+    TimestampDataUpdateCoordinator,
+    UpdateFailed,
+)
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -23,6 +26,9 @@ from .const import (
     INITIAL_FALLBACK_TICKETS,
     MAIN_PRIZES,
     RTVE_URL,
+    STATUS_FINISHED,
+    STATUS_NOT_STARTED,
+    STATUS_RUNNING,
     STORAGE_VERSION,
     normalize_ticket_number,
     parse_tickets,
@@ -61,7 +67,7 @@ def polling_interval(now):
     return DEFAULT_INTERVAL
 
 
-class ElGordoCoordinator(DataUpdateCoordinator):
+class ElGordoCoordinator(TimestampDataUpdateCoordinator):
     """Class to manage fetching El Gordo data."""
 
     def __init__(self, hass, entry):
@@ -73,6 +79,7 @@ class ElGordoCoordinator(DataUpdateCoordinator):
         )
         self._announced = {}
         self._tickets_fetched = None
+        self._list_status = None
         self._fallback_summary = INITIAL_FALLBACK_SUMMARY.copy()
         super().__init__(
             hass,
@@ -217,6 +224,7 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                 )
             if not matches:
                 raise ValueError("prize list does not match the current draw")
+            self._list_status = (summary["draw_year"], prizes.get("status"))
             return {
                 ticket: {"premio": int(prizes.get(str(int(ticket)), 0))}
                 for ticket in tickets
@@ -231,6 +239,35 @@ class ElGordoCoordinator(DataUpdateCoordinator):
         if data.get("summary", {}).get("draw_year") == draw_year:
             return data
         return None
+
+    @property
+    def draw_status(self):
+        """Return whether the draw has not started, is running or is finished."""
+        now = dt_util.now(DRAW_TIME_ZONE)
+        summary = (self.data or {}).get("summary", {})
+        draw_year = summary.get("draw_year")
+        if draw_year is None:
+            return None
+        if draw_year != now.year and now.month == 12:
+            return STATUS_NOT_STARTED
+        if draw_year != now.year or (now.month, now.day) != (12, 22):
+            return STATUS_FINISHED
+        # Small prizes are still drawn after the last main prize, so only the
+        # backup API can tell that the draw is over (status 2 to 4).
+        statuses = [summary.get("status")]
+        if self._list_status and self._list_status[0] == draw_year:
+            statuses.append(self._list_status[1])
+        if any(str(status) in ("2", "3", "4") for status in statuses):
+            return STATUS_FINISHED
+        return STATUS_RUNNING
+
+    @property
+    def last_drawn_prize(self):
+        """Return the main prize that was reported last in the current draw."""
+        draw_year = (self.data or {}).get("summary", {}).get("draw_year")
+        if self._announced.get("draw_year") != draw_year:
+            return None
+        return self._announced.get("last")
 
     async def _async_fetch_ticket(self, ticket, draw_year):
         """Fetch one ticket; keep its last known result if the request fails."""
@@ -388,6 +425,16 @@ class ElGordoCoordinator(DataUpdateCoordinator):
                     },
                 )
             )
+
+        if events:
+            # The highest prize represents several prizes found by one poll.
+            drawn = events[0][1]
+            self._announced["last"] = {
+                "number": drawn["number"],
+                "rank": drawn["rank"],
+                "prize": drawn["prize"],
+                "reported_at": now.isoformat(),
+            }
 
         for ticket, data in results["tickets"].items():
             prize = data["premio"]

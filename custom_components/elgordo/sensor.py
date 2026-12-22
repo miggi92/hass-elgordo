@@ -5,12 +5,14 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.const import CURRENCY_EURO
+from homeassistant.const import CURRENCY_EURO, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DEFAULT_TICKET_TYPE,
     DOMAIN,
+    DRAW_STATUSES,
+    MAIN_PRIZES,
     MANUFACTURER,
     normalize_ticket_number,
     parse_tickets,
@@ -127,6 +129,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for description in MAIN_PRIZE_SENSORS
     )
 
+    entities.extend(
+        (
+            TotalPrizeSensor(coordinator, list(tickets), ticket_type),
+            DrawStatusSensor(coordinator),
+            DrawnPrizesSensor(coordinator),
+            LastDrawnPrizeSensor(coordinator),
+            LastUpdateSensor(coordinator),
+        )
+    )
+
     async_add_entities(entities)
 
 
@@ -214,3 +226,130 @@ class MainPrizeSensor(ElGordoBaseSensor):
             "data_source": summary.get("data_source"),
             "draw_year": summary["draw_year"],
         }
+
+
+class TotalPrizeSensor(ElGordoBaseSensor):
+    """Sensor for the prize of all configured tickets together."""
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_icon = "mdi:cash-multiple"
+    _attr_native_unit_of_measurement = CURRENCY_EURO
+    _attr_suggested_display_precision = 0
+    _attr_translation_key = "total_prize"
+    _attr_unique_id = f"{DOMAIN}_total_prize"
+
+    def __init__(self, coordinator, tickets, ticket_type):
+        super().__init__(coordinator)
+        self.tickets = tickets
+        self.ticket_type = ticket_type
+
+    @property
+    def _prizes(self):
+        """Return the prizes of all tickets with a known result."""
+        results = (self.coordinator.data or {}).get("tickets", {})
+        return {
+            ticket: prize_for_ticket_type(results[ticket]["premio"], self.ticket_type)
+            for ticket in self.tickets
+            if ticket in results
+        }
+
+    @property
+    def available(self):
+        # A sum without all tickets would be misleading.
+        return (
+            super().available
+            and bool(self.tickets)
+            and len(self._prizes) == len(self.tickets)
+        )
+
+    @property
+    def native_value(self):
+        return sum(self._prizes.values())
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "ticket_type": self.ticket_type,
+            "winning_tickets": [
+                ticket for ticket, prize in self._prizes.items() if prize > 0
+            ],
+        }
+
+
+class DrawStatusSensor(ElGordoBaseSensor):
+    """Sensor for the progress of the draw."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_icon = "mdi:progress-clock"
+    _attr_options = DRAW_STATUSES
+    _attr_translation_key = "draw_status"
+    _attr_unique_id = f"{DOMAIN}_draw_status"
+
+    @property
+    def native_value(self):
+        return self.coordinator.draw_status
+
+
+class DrawnPrizesSensor(ElGordoBaseSensor):
+    """Sensor for the number of drawn main prizes."""
+
+    _attr_icon = "mdi:counter"
+    _attr_translation_key = "drawn_prizes"
+    _attr_unique_id = f"{DOMAIN}_drawn_prizes"
+
+    @property
+    def _open_ranks(self):
+        """Return the rank of every main prize that is not drawn yet."""
+        summary = (self.coordinator.data or {}).get("summary", {})
+        return [
+            rank for key, (rank, _prize) in MAIN_PRIZES.items() if not summary.get(key)
+        ]
+
+    @property
+    def native_value(self):
+        return len(MAIN_PRIZES) - len(self._open_ranks)
+
+    @property
+    def extra_state_attributes(self):
+        open_ranks = self._open_ranks
+        return {
+            "total": len(MAIN_PRIZES),
+            "open": {
+                str(rank): open_ranks.count(rank) for rank in sorted(set(open_ranks))
+            },
+        }
+
+
+class LastDrawnPrizeSensor(ElGordoBaseSensor):
+    """Sensor for the main prize that was reported last."""
+
+    _attr_icon = "mdi:new-box"
+    _attr_translation_key = "last_drawn_prize"
+    _attr_unique_id = f"{DOMAIN}_last_drawn_prize"
+
+    @property
+    def native_value(self):
+        return (self.coordinator.last_drawn_prize or {}).get("number")
+
+    @property
+    def extra_state_attributes(self):
+        last = self.coordinator.last_drawn_prize or {}
+        return {key: last.get(key) for key in ("rank", "prize", "reported_at")}
+
+
+class LastUpdateSensor(ElGordoBaseSensor):
+    """Diagnostic sensor for the last successful update."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "last_update"
+    _attr_unique_id = f"{DOMAIN}_last_update"
+
+    @property
+    def available(self):
+        # Keep showing the last success while updates fail.
+        return self.native_value is not None
+
+    @property
+    def native_value(self):
+        return self.coordinator.last_update_success_time
