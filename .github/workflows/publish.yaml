@@ -1,13 +1,27 @@
 name: Publish
 
+# Merging a new version in manifest.json to main creates the tag and release.
+# Releases published by hand get their ZIP attached.
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - custom_components/elgordo/manifest.json
   release:
     types:
       - published
 
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
 jobs:
-  release_zip_file:
-    name: Run automations to build latest release
+  release_from_manifest:
+    name: Create release for new manifest version
+    if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -15,25 +29,48 @@ jobs:
       - name: 🛍️ Checkout the repo
         uses: actions/checkout@v7
 
-      - name: 🐍 Setup Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.x"
+      - name: 🚀 Create release if the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="$(jq -r .version custom_components/elgordo/manifest.json)"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid manifest version: $VERSION"
+            exit 1
+          fi
+          # Fails the job on API errors instead of treating them as "not released".
+          TAGS="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          if grep -Fxq "v$VERSION" <<< "$TAGS"; then
+            echo "v$VERSION is already released, nothing to do."
+            exit 0
+          fi
+          (cd custom_components/elgordo && zip -r "$RUNNER_TEMP/elgordo.zip" .)
+          gh release create "v$VERSION" "$RUNNER_TEMP/elgordo.zip" \
+            --title "v$VERSION" --target "$GITHUB_SHA" --generate-notes
+
+  release_zip_file:
+    name: Attach ZIP to manually published release
+    if: ${{ github.event_name == 'release' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: 🛍️ Checkout the repo
+        uses: actions/checkout@v7
 
       - name: 📝 Update manifest version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
         run: |
-          VERSION="${{ github.event.release.tag_name }}"
-          VERSION="${VERSION#v}"  # Remove 'v' prefix if it exists
-          sed -i 's/"version": "[^"]*"/"version": "'"$VERSION"'"/' '${{ github.workspace }}/custom_components/elgordo/manifest.json'
+          VERSION="${TAG#v}"  # Remove 'v' prefix if it exists
+          sed -i 's/"version": "[^"]*"/"version": "'"$VERSION"'"/' custom_components/elgordo/manifest.json
 
       - name: 🤐 Copy and Zip
-        if: ${{ github.event_name == 'release' }}
         run: |
-          cd '${{ github.workspace }}/custom_components/elgordo'
+          cd custom_components/elgordo
           zip elgordo.zip -r ./
 
       - name: ☁️ Upload zip to release
         uses: softprops/action-gh-release@v3.1.0
-        if: ${{ github.event_name == 'release' }}
         with:
           files: "${{ github.workspace }}/custom_components/elgordo/elgordo.zip"

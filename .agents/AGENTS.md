@@ -63,7 +63,7 @@ Treat the coordinator data shape, config key names, unique IDs, and domain as co
 - Avoid duplicating ticket parsing or API interpretation when adding behavior; introduce a focused helper only when it removes actual duplication.
 - Update both `en.json` and `de.json` when adding or changing user-facing translation keys.
 - Keep `README.md`, `hacs.json`, `manifest.json`, and release behavior consistent with the integration directory and domain.
-- Do not manually change the manifest version for ordinary code changes. The publish workflow derives it from the release tag.
+- Do not change the manifest version for ordinary code changes. Bump it only in a dedicated release pull request, because merging a new version to `main` publishes a release.
 - Do not add synchronous network calls directly to async functions.
 - Do not silently substitute zero for communication or parsing failures; distinguish a confirmed zero prize from unavailable data.
 
@@ -94,4 +94,9 @@ Pull requests are also validated by:
 
 ## Release Notes
 
-GitHub releases trigger `.github/workflows/publish.yaml`. The workflow removes an optional `v` prefix from the release tag, writes that version to `manifest.json`, creates `elgordo.zip` from the integration directory, and uploads the archive to the release.
+`.github/workflows/publish.yaml` publishes releases in two ways:
+
+- **Automatic (preferred):** merge a pull request to `main` that bumps `version` in `manifest.json`. The workflow creates the tag `v<version>` and a release with generated notes, and attaches `elgordo.zip`. It does nothing if that version is already released.
+- **Manual:** publish a GitHub release by hand. The workflow removes an optional `v` prefix from the tag, writes that version to the packaged `manifest.json`, and attaches `elgordo.zip`.
+
+Only merge a version bump when the repository owner has approved the release.
