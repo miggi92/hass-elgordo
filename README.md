@@ -72,6 +72,11 @@ when the backup API reports the end of the draw, at the latest on the next day. 
 main prize reported last is only known for prizes the integration announced itself
 since version 0.0.19.
 
+The progress, the current table (tabla) and the expected end are calculated, because
+no source publishes them. The integration counts the drawn prize balls in the list of
+the backup API, which lags about 10 minutes behind the draw. The expected end is an
+estimate based on the average pace so far.
+
 ## Notifications
 
 The integration fires these events once per result, also across restarts:

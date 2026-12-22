@@ -5,15 +5,20 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorEntityDescription,
 )
-from homeassistant.const import CURRENCY_EURO, EntityCategory
+from homeassistant.const import CURRENCY_EURO, PERCENTAGE, EntityCategory
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    BALLS_PER_TABLE,
     DEFAULT_TICKET_TYPE,
     DOMAIN,
     DRAW_STATUSES,
     MAIN_PRIZES,
     MANUFACTURER,
+    STATUS_FINISHED,
+    STATUS_RUNNING,
+    TOTAL_BALLS,
+    TOTAL_TABLES,
     normalize_ticket_number,
     parse_tickets,
     prize_for_ticket_type,
@@ -136,6 +141,9 @@ async def async_setup_entry(hass, entry, async_add_entities):
             DrawnPrizesSensor(coordinator),
             LastDrawnPrizeSensor(coordinator),
             LastUpdateSensor(coordinator),
+            DrawProgressSensor(coordinator),
+            CurrentTableSensor(coordinator),
+            ExpectedEndSensor(coordinator),
         )
     )
 
@@ -353,3 +361,55 @@ class LastUpdateSensor(ElGordoBaseSensor):
     @property
     def native_value(self):
         return self.coordinator.last_update_success_time
+
+
+class DrawProgressSensor(ElGordoBaseSensor):
+    """Sensor for the share of prize balls that are drawn."""
+
+    _attr_icon = "mdi:progress-check"
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_suggested_display_precision = 0
+    _attr_translation_key = "draw_progress"
+    _attr_unique_id = f"{DOMAIN}_draw_progress"
+
+    @property
+    def native_value(self):
+        drawn = self.coordinator.drawn_balls
+        if drawn is None:
+            return None
+        # The list may lack a few balls: the final one of 2025 held 1,804 of 1,807.
+        if self.coordinator.draw_status == STATUS_FINISHED:
+            return 100.0
+        return round(drawn / TOTAL_BALLS * 100, 1)
+
+    @property
+    def extra_state_attributes(self):
+        return {"drawn_balls": self.coordinator.drawn_balls, "total": TOTAL_BALLS}
+
+
+class CurrentTableSensor(ElGordoBaseSensor):
+    """Sensor for the table (tabla) that is being filled, derived from the balls."""
+
+    _attr_icon = "mdi:table"
+    _attr_translation_key = "current_table"
+    _attr_unique_id = f"{DOMAIN}_current_table"
+
+    @property
+    def native_value(self):
+        drawn = self.coordinator.drawn_balls
+        if drawn is None or self.coordinator.draw_status != STATUS_RUNNING:
+            return None
+        return min(drawn // BALLS_PER_TABLE + 1, TOTAL_TABLES)
+
+
+class ExpectedEndSensor(ElGordoBaseSensor):
+    """Sensor for the estimated end of the running draw."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:clock-end"
+    _attr_translation_key = "expected_end"
+    _attr_unique_id = f"{DOMAIN}_expected_end"
+
+    @property
+    def native_value(self):
+        return self.coordinator.expected_end

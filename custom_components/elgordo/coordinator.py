@@ -30,6 +30,8 @@ from .const import (
     STATUS_NOT_STARTED,
     STATUS_RUNNING,
     STORAGE_VERSION,
+    TOTAL_BALLS,
+    count_drawn_balls,
     normalize_ticket_number,
     parse_tickets,
     prize_for_ticket_type,
@@ -43,6 +45,10 @@ DEFAULT_INTERVAL = timedelta(minutes=30)
 DRAW_INTERVAL = timedelta(minutes=2)
 # RTVE caches its page for 15 seconds, the backup API for up to 10 minutes.
 LIVE_INTERVAL = timedelta(seconds=30)
+# The first ball usually drops about 20 minutes after the official start.
+FIRST_BALL = (9, 20)
+# Too few balls do not allow a useful estimate of the end.
+MIN_BALLS_FOR_ESTIMATE = 100
 # Tried in order until one serves the current draw.
 SOURCE_RTVE = "rtve"
 SOURCE_PRIMARY = "live_api"
@@ -80,6 +86,7 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
         self._announced = {}
         self._tickets_fetched = None
         self._list_status = None
+        self._progress = None
         self._fallback_summary = INITIAL_FALLBACK_SUMMARY.copy()
         super().__init__(
             hass,
@@ -224,11 +231,13 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
                 )
             if not matches:
                 raise ValueError("prize list does not match the current draw")
-            self._list_status = (summary["draw_year"], prizes.get("status"))
-            return {
+            results = {
                 ticket: {"premio": int(prizes.get(str(int(ticket)), 0))}
                 for ticket in tickets
             }
+            self._list_status = (summary["draw_year"], prizes.get("status"))
+            self._update_progress(prizes, summary["draw_year"], now)
+            return results
         except (requests.RequestException, TypeError, ValueError) as err:
             _LOGGER.warning("Could not update the ticket results: %s", err)
             return dict(previous)
@@ -239,6 +248,35 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
         if data.get("summary", {}).get("draw_year") == draw_year:
             return data
         return None
+
+    def _update_progress(self, prizes, draw_year, now):
+        """Remember how many balls are drawn and when that number changed."""
+        drawn = count_drawn_balls(prizes)
+        if not self._progress or self._progress[:2] != (draw_year, drawn):
+            self._progress = (draw_year, drawn, now)
+
+    @property
+    def drawn_balls(self):
+        """Return the number of drawn prize balls, or None if it is unknown."""
+        draw_year = (self.data or {}).get("summary", {}).get("draw_year")
+        if not self._progress or self._progress[0] != draw_year:
+            return None
+        return self._progress[1]
+
+    @property
+    def expected_end(self):
+        """Estimate the end of a running draw from its average pace."""
+        drawn = self.drawn_balls
+        if self.draw_status != STATUS_RUNNING or (drawn or 0) < MIN_BALLS_FOR_ESTIMATE:
+            return None
+        counted_at = self._progress[2]
+        hour, minute = FIRST_BALL
+        start = counted_at.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if counted_at <= start:
+            return None
+        end = start + (counted_at - start) * (TOTAL_BALLS / drawn)
+        # Full five minutes, because the estimate is not more precise than that.
+        return end.replace(minute=end.minute // 5 * 5, second=0, microsecond=0)
 
     @property
     def draw_status(self):
@@ -257,7 +295,9 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
         statuses = [summary.get("status")]
         if self._list_status and self._list_status[0] == draw_year:
             statuses.append(self._list_status[1])
-        if any(str(status) in ("2", "3", "4") for status in statuses):
+        if (self.drawn_balls or 0) >= TOTAL_BALLS or any(
+            str(status) in ("2", "3", "4") for status in statuses
+        ):
             return STATUS_FINISHED
         return STATUS_RUNNING
 

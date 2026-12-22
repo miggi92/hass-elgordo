@@ -27,6 +27,40 @@ MAIN_PRIZES = {
     **{f"numero{index}": (5, 60_000) for index in range(6, 14)},
 }
 
+PEDREA_PRIZE = 1_000
+TOTAL_BALLS = 1_807
+BALLS_PER_TABLE = 200
+TOTAL_TABLES = 9
+APPROXIMATION_PRIZES = {1: 20_000, 2: 12_500, 3: 9_600}
+
+
+def count_drawn_balls(prizes):
+    """Count the drawn prize balls in a prize list (prizes per billete).
+
+    The list also holds prizes that follow from a main prize without a ball of
+    their own, such as neighbouring numbers. These are subtracted first.
+    """
+    values = {int(key): int(value) for key, value in prizes.items() if key.isdecimal()}
+    main = {}
+    for number, value in values.items():
+        rank = next((rank for rank, prize in MAIN_PRIZES.values() if value >= prize), 0)
+        if rank:
+            main[number] = rank
+
+    drawn = len(main)
+    for number, value in values.items():
+        if number in main:
+            continue
+        for winner, rank in main.items():
+            if rank <= 3 and (number - winner) % 100_000 in (1, 99_999):
+                value -= APPROXIMATION_PRIZES[rank]
+            if rank <= 4 and number // 100 == winner // 100:
+                value -= PEDREA_PRIZE
+            if rank <= 3 and number % 100 == winner % 100:
+                value -= PEDREA_PRIZE
+        drawn += value >= PEDREA_PRIZE
+    return drawn
+
 
 def parse_tickets(value):
     """Parse "12345:Name, 23456" into a mapping of ticket number to owner."""

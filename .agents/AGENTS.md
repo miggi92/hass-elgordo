@@ -41,7 +41,8 @@ Do not add services, storage, yearly rollover, ticket fractions, archival behavi
    }
    ```
 
-6. `draw_status` and `last_drawn_prize` are coordinator properties; the last drawn prize is persisted with the announced results.
+6. `count_drawn_balls` derives the draw progress from the backup list; prizes that follow from a main prize have no ball and must not be counted.
+   `draw_status` and `last_drawn_prize` are coordinator properties; the last drawn prize is persisted with the announced results.
    Ticket sensors expose the API's `premio` value in euros. Main prize sensors expose `numero1`, `numero2`, and `numero3`.
 7. Updating options reloads the config entry so that sensors are recreated for the new ticket list.
 
