@@ -58,7 +58,8 @@ display one tenth of that amount.
 ## Updates
 
 On draw day (22 December, 08:00 to 16:00 Spanish time) results are polled every
-two minutes, otherwise every 30 minutes. Main prizes appear shortly after RTVE
+two minutes, otherwise every 30 minutes. While RTVE reports the running draw, its
+page is read every 30 seconds until all main prizes are drawn. Main prizes appear shortly after RTVE
 publishes them. Ticket prizes can take longer: the backup API caches results for up to 10 minutes, and its complete prize
 list is downloaded, so your ticket numbers are not sent to it. The `data_source`
 attribute of the main prize sensors shows the source: `rtve`, `live_api`,
