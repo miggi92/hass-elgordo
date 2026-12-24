@@ -19,11 +19,14 @@ from custom_components.elgordo.const import (
 )
 from custom_components.elgordo.coordinator import (
     DEFAULT_INTERVAL,
+    DRAW_DAY_INTERVAL,
     DRAW_INTERVAL,
     DRAW_TIME_ZONE,
     LIVE_INTERVAL,
+    RETRY_INTERVAL,
     ElGordoCoordinator,
     SUMMARY_KEYS,
+    polling_interval,
 )
 
 DRAW_TIME = datetime(2026, 12, 22, 11, 0, tzinfo=DRAW_TIME_ZONE)
@@ -147,6 +150,48 @@ async def test_polling_interval_and_draw_year_follow_the_calendar(hass, api):
     assert coordinator.update_interval == DEFAULT_INTERVAL
     assert coordinator.data["summary"]["draw_year"] == 2026
     assert not main
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ((2026, 12, 22, 7, 0), DRAW_DAY_INTERVAL),
+        ((2026, 12, 22, 7, 45), timedelta(minutes=15)),
+        ((2026, 12, 22, 8, 0), DRAW_INTERVAL),
+        ((2026, 12, 22, 16, 0), DRAW_DAY_INTERVAL),
+        ((2026, 12, 23, 0, 0), DEFAULT_INTERVAL),
+        ((2027, 7, 1, 12, 0), DEFAULT_INTERVAL),
+        # The last daily poll before the draw ends exactly at its start.
+        ((2027, 12, 21, 20, 0), timedelta(hours=12)),
+    ],
+)
+def test_slow_polling_never_delays_the_draw(now, expected):
+    assert polling_interval(datetime(*now, tzinfo=DRAW_TIME_ZONE)) == expected
+
+
+async def test_failed_daily_poll_is_retried_within_an_hour(hass, api):
+    api["now"] = datetime(2027, 1, 5, 12, 0, tzinfo=DRAW_TIME_ZONE)
+    api["resumen"] = {key: 20000 + i for i, key in enumerate(SUMMARY_KEYS)}
+    entry = await setup(hass)
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    assert coordinator.update_interval == DEFAULT_INTERVAL
+
+    # One ticket fails.
+    api["12345"] = ValueError("broken")
+    await refresh(hass, entry)
+    assert coordinator.update_interval == RETRY_INTERVAL
+
+    # All sources fail.
+    good = api["resumen"]
+    api["resumen"] = api["LoteriaNavidadResumen.json"] = ValueError("broken")
+    await refresh(hass, entry)
+    assert not coordinator.last_update_success
+    assert coordinator.update_interval == RETRY_INTERVAL
+
+    api["resumen"], api["12345"] = good, {"premio": 0}
+    await refresh(hass, entry)
+    assert coordinator.last_update_success
+    assert coordinator.update_interval == DEFAULT_INTERVAL
 
 
 async def test_unload(hass, api):

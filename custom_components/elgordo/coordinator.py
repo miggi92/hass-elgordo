@@ -41,7 +41,12 @@ _LOGGER = logging.getLogger(__name__)
 
 SUMMARY_KEYS = tuple(f"numero{index}" for index in range(1, 14))
 DRAW_TIME_ZONE = ZoneInfo("Europe/Madrid")
-DEFAULT_INTERVAL = timedelta(minutes=30)
+# Results hardly change after the draw, so one poll per day is enough.
+DEFAULT_INTERVAL = timedelta(days=1)
+# A failed poll must not leave the sensors without data for a whole day.
+RETRY_INTERVAL = timedelta(hours=1)
+# The day of the draw outside the hours of the draw.
+DRAW_DAY_INTERVAL = timedelta(minutes=30)
 DRAW_INTERVAL = timedelta(minutes=2)
 # RTVE caches its page for 15 seconds, the backup API for up to 10 minutes.
 LIVE_INTERVAL = timedelta(seconds=30)
@@ -67,10 +72,16 @@ def latest_draw_year(now):
 
 
 def polling_interval(now):
-    """Poll quickly around the draw and slowly for the rest of the year."""
-    if (now.month, now.day) == (12, 22) and 8 <= now.hour < 16:
+    """Poll quickly around the draw and once a day for the rest of the year."""
+    draw_day = (now.month, now.day) == (12, 22)
+    if draw_day and 8 <= now.hour < 16:
         return DRAW_INTERVAL
-    return DEFAULT_INTERVAL
+    interval = DRAW_DAY_INTERVAL if draw_day else DEFAULT_INTERVAL
+    # The last slow poll must not delay the first one of the draw.
+    start = now.replace(month=12, day=22, hour=8, minute=0, second=0, microsecond=0)
+    if now < start:
+        interval = max(min(interval, start - now), timedelta(minutes=1))
+    return interval
 
 
 class ElGordoCoordinator(TimestampDataUpdateCoordinator):
@@ -106,6 +117,10 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
                 **stored_summary,
                 "data_source": "stored_results",
             }
+
+    def _retry_soon(self):
+        """Shorten the wait for the next poll after a failed request."""
+        self.update_interval = min(self.update_interval, RETRY_INTERVAL)
 
     def _fetch_text(self, url):
         """Fetch the text of a page."""
@@ -240,6 +255,7 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
             return results
         except (requests.RequestException, TypeError, ValueError) as err:
             _LOGGER.warning("Could not update the ticket results: %s", err)
+            self._retry_soon()
             return dict(previous)
 
     def _current_data(self, draw_year):
@@ -327,6 +343,7 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
             _LOGGER.warning(
                 "Could not update a ticket result: %s", type(err).__name__
             )
+            self._retry_soon()
             previous = self._current_data(draw_year) or {}
             return previous.get("tickets", {}).get(ticket)
 
@@ -363,6 +380,8 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
                 if not current_summary:
                     if len(errors) == len(sources):
                         raise errors[0]
+                    if errors:
+                        self._retry_soon()
                     # Never fall back to an older draw once this one is known.
                     return self._current_data(draw_year) or self._fallback_results(
                         tickets
@@ -407,6 +426,7 @@ class ElGordoCoordinator(TimestampDataUpdateCoordinator):
                         if data is not None
                     }
         except Exception as err:
+            self._retry_soon()
             raise UpdateFailed(f"Error communicating with API: {err}") from err
 
         results = {"summary": current_summary, "tickets": ticket_results}
